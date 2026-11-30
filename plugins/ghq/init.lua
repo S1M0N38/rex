@@ -5,6 +5,15 @@
 -- ghq is the whole index: `ghq list -p` prints one absolute path per line
 -- and takes about 30 ms, so the picker opens with its items already built
 -- and nothing needs to be cached or remembered.
+--
+-- The action runs where the client's configuration file runs, which is the
+-- client's own server, not always the machine holding the focused pane: the
+-- client on the Air, in a session on the Pro, runs it on the Air. rex.exec
+-- stays there, so ghq would be looked for on the wrong machine. Only
+-- rex.call, rex.session and rex.block.call follow the pane, and ctx.server
+-- names the server that holds it. So when the pane belongs to another
+-- server, that server lists its own projects and the picker stays where the
+-- person is.
 
 local SHELL = "com.superlogical.terminal.shell"
 
@@ -159,11 +168,61 @@ local function sessions()
   return by_label
 end
 
--- No host check: a client that reaches this server as a host sets
--- ctx.server to that host's label, and the action still runs here, where
--- the projects are. A server without ghq says so in project_paths instead.
-local function run()
-  local rows = rows_from(project_paths())
+-- show asks the app to switch to a session. One on this server is selected
+-- by queueing the client's own action. One on another server is not: the app
+-- looks it up on the server that asked, and says it is not there. That
+-- server is asked instead, so its apps resolve the session where it lives.
+local function show(session_id, elsewhere)
+  if not elsewhere then
+    local asked, why = pcall(rex.client.queue, "session.select",
+      { session_id = session_id })
+    if not asked then
+      rex.log("warn", "ghq_open: could not switch to the session: "
+        .. tostring(why))
+    end
+    return
+  end
+  local listed = rex.call("client.list")
+  for _, client in ipairs(listed and listed.clients or {}) do
+    if (client.info or {}).kind == "app" then
+      local _, err = rex.call("client.perform", {
+        client_id = client.client_id,
+        action    = "session.select",
+        args      = { session_id = session_id },
+        timeout_ms = 2000,
+      })
+      if err ~= nil then
+        rex.log("warn", "ghq_open: could not switch to the session: "
+          .. tostring(err))
+      end
+    end
+  end
+end
+
+local function run(ctx, args)
+  args = args or {}
+  -- The pane is on another server: ghq and the projects are there, so that
+  -- server lists them. rex.call already goes there, and a run it starts this
+  -- way has no ctx.server of its own, so it lists locally and returns.
+  local elsewhere = ctx ~= nil and ctx.server ~= nil
+  local paths
+  if elsewhere then
+    local result, err = rex.call("client.action", {
+      action = "ghq_open",
+      args   = { list = true },
+    })
+    if err ~= nil then error(err, 0) end
+    paths = result and result.paths
+    if paths == nil then
+      fail("no projects were listed on " .. tostring(ctx.server))
+    end
+  elseif args.list then
+    return { paths = project_paths() }
+  else
+    paths = project_paths()
+  end
+
+  local rows = rows_from(paths)
   local open = sessions()
   local items, label_of = {}, {}
   for _, row in ipairs(rows) do
@@ -191,7 +250,7 @@ local function run()
 
   local label = label_of[path]
   if open[label] ~= nil then
-    rex.client.queue("session.select", { session_id = open[label] })
+    show(open[label], elsewhere)
     return { session_id = open[label], reused = true }
   end
 
@@ -207,7 +266,7 @@ local function run()
     } },
   })
   if created == nil then error(err, 0) end
-  rex.client.queue("session.select", { session_id = created.session_id })
+  show(created.session_id, elsewhere)
   return { session_id = created.session_id, reused = false }
 end
 
@@ -217,6 +276,9 @@ rex.action{
   description = "Pick a repository ghq manages and go to its session, or start one in that folder",
   category    = "Projects",
   keywords    = "ghq project repo repository folder switch cd",
+  -- list returns the paths instead of asking, for a server that a client on
+  -- another machine asks for the projects it holds.
+  args        = { list = "boolean?" },
   run         = run,
 }
 
