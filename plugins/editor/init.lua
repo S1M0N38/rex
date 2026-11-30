@@ -1,16 +1,16 @@
--- Neovim at the left edge of the window you are in: alt+n opens it there,
+-- Neovim at the right edge of the window you are in: alt+n opens it there,
 -- alt+n again detaches it (it keeps running with its buffers), and alt+n in
 -- another window brings the same one over.
 --
 -- One editor per session, found by its label, so a pane you labelled "editor"
 -- by hand is adopted too. A new pane is full height because it splits the
--- window's root split; a returning one gets the leftmost block's height,
+-- window's root split; a returning one gets the rightmost block's height,
 -- because move_block anchors on a block. Best effort, accepted.
 
 local SHELL = "com.superlogical.terminal.shell"
 local TERMINAL = "com.superlogical.terminal"
 local LABEL = "editor"
-local RATIO = 0.33
+local WIDTH = 0.33 -- the editor's share; `ratio` counts the before part
 local HOME = os.getenv("HOME")
 
 -- $EDITOR is a shell string, so split it into the argv a terminal takes. The
@@ -51,9 +51,9 @@ local function root_anchor(layer)
   return node.block_id
 end
 
--- Leftmost block, tallest first: place() anchors on a block, so this is the
+-- Rightmost block, tallest first: place() anchors on a block, so this is the
 -- block whose height a returning editor can share.
-local function leftmost_block(layer)
+local function rightmost_block(layer)
   local best_x, best_h, best_id
   local walk
   walk = function(node)
@@ -61,7 +61,7 @@ local function leftmost_block(layer)
     if node.block_id ~= nil then
       local rect = node.rect or {}
       local x, h = rect[1] or 0, rect[4] or 0
-      if best_id == nil or x < best_x or (x == best_x and h > best_h) then
+      if best_id == nil or x > best_x or (x == best_x and h > best_h) then
         best_x, best_h, best_id = x, h, node.block_id
       end
       return
@@ -89,14 +89,14 @@ local function pane_dir(block_id)
 end
 
 local function place(block_id, window)
-  local anchor = leftmost_block(tiled_layer(window))
+  local anchor = rightmost_block(tiled_layer(window))
   if anchor == nil then error("editor: the window has no pane to place beside", 0) end
   local _, err = rex.session.move_block{
     block_id = block_id,
     anchor_block_id = anchor,
     direction = "horizontal",
-    side = "before",
-    ratio = RATIO,
+    side = "after",
+    ratio = 1 - WIDTH,
   }
   if err ~= nil then error(err, 0) end
   rex.session.focus_block{ block_id = block_id }
@@ -148,8 +148,8 @@ rex.action{
     local created, cerr = rex.session.new_split{
       anchor_id = anchor,
       direction = "horizontal",
-      side = "before",
-      ratio = RATIO,
+      side = "after",
+      ratio = 1 - WIDTH,
       focus = true,
       layout = rex.layout.block{
         flavor = SHELL,
