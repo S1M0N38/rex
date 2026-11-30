@@ -4,3 +4,4 @@
 require("plugins.lazygit")
 require("plugins.navigate")
 require("plugins.editor")
+require("plugins.ghq")
