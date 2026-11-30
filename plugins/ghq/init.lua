@@ -159,13 +159,10 @@ local function sessions()
   return by_label
 end
 
-local function run(ctx)
-  -- The projects are on this server; a session on a host would start in a
-  -- folder that may not exist there.
-  if ctx ~= nil and ctx.server ~= nil then
-    fail("the projects are here, not on " .. tostring(ctx.server))
-  end
-
+-- No host check: a client that reaches this server as a host sets
+-- ctx.server to that host's label, and the action still runs here, where
+-- the projects are. A server without ghq says so in project_paths instead.
+local function run()
   local rows = rows_from(project_paths())
   local open = sessions()
   local items, label_of = {}, {}
@@ -224,5 +221,3 @@ rex.action{
 }
 
 rex.bind("alt+cmd+p", "ghq_open")
-
-
