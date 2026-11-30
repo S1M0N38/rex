@@ -182,13 +182,18 @@ local function show(session_id, elsewhere)
     end
     return
   end
-  local listed = rex.call("client.list")
-  for _, client in ipairs(listed and listed.clients or {}) do
+  local listed, lerr = rex.call("client.list")
+  if listed == nil then
+    rex.log("warn", "ghq_open: could not switch to the session: "
+      .. tostring(lerr))
+    return
+  end
+  for _, client in ipairs(listed.clients or {}) do
     if (client.info or {}).kind == "app" then
       local _, err = rex.call("client.perform", {
-        client_id = client.client_id,
-        action    = "session.select",
-        args      = { session_id = session_id },
+        client_id  = client.client_id,
+        action     = "session.select",
+        args       = { session_id = session_id },
         timeout_ms = 2000,
       })
       if err ~= nil then
@@ -201,9 +206,10 @@ end
 
 local function run(ctx, args)
   args = args or {}
-  -- The pane is on another server: ghq and the projects are there, so that
-  -- server lists them. rex.call already goes there, and a run it starts this
-  -- way has no ctx.server of its own, so it lists locally and returns.
+  -- Projects come from the server that holds the pane: ghq and the projects
+  -- are there, while this action, rex.exec and the picker are here. rex.call
+  -- already goes there, and the run it starts that way has no ctx.server of
+  -- its own, so it lists its own projects rather than asking again.
   local elsewhere = ctx ~= nil and ctx.server ~= nil
   local paths
   if elsewhere then
@@ -212,14 +218,15 @@ local function run(ctx, args)
       args   = { list = true },
     })
     if err ~= nil then error(err, 0) end
+    if args.list then return result end
     paths = result and result.paths
     if paths == nil then
       fail("no projects were listed on " .. tostring(ctx.server))
     end
-  elseif args.list then
-    return { paths = project_paths() }
   else
-    paths = project_paths()
+    local listed = project_paths()
+    if args.list then return { paths = listed } end
+    paths = listed
   end
 
   local rows = rows_from(paths)
