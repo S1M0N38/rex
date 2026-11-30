@@ -213,13 +213,15 @@ local function run(ctx, args)
   local elsewhere = ctx ~= nil and ctx.server ~= nil
   local paths
   if elsewhere then
-    local result, err = rex.call("client.action", {
+    -- client.action answers with the action's result under result, beside the
+    -- client actions it queued, which may be empty.
+    local answer, err = rex.call("client.action", {
       action = "ghq_open",
       args   = { list = true },
     })
     if err ~= nil then error(err, 0) end
-    if args.list then return result end
-    paths = result and result.paths
+    if args.list then return answer and answer.result end
+    paths = answer and answer.result and answer.result.paths
     if paths == nil then
       fail("no projects were listed on " .. tostring(ctx.server))
     end
