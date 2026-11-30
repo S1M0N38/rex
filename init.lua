@@ -2,3 +2,5 @@
 -- `rex config reload` applies it; `rex config check` only reports.
 
 require("plugins.lazygit")
+require("plugins.navigate")
+require("plugins.editor")
