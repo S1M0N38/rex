@@ -1,17 +1,14 @@
--- Lazygit in a floating layer over the window: alt+g opens it for the focused
--- pane's repository, alt+g again minimizes it, and quitting lazygit closes the
--- pane with it.
+-- Lazygit in a float over the focused pane's repository: alt+g opens it,
+-- alt+g again minimizes it, and quitting lazygit closes the pane.
 --
--- Comment out require("plugins.lazygit") in init.lua to disable it. A float
--- that is already open keeps running until you quit lazygit.
+-- The pane may run on another host, so the repository is found through the
+-- pane's own directory listing. rex.exec runs here, not where the pane is.
 
 local SHELL = "com.superlogical.terminal.shell"
 local TERMINAL = "com.superlogical.terminal"
 local HOME = os.getenv("HOME")
-local BOUNDS = { 0.04, 0.04, 0.92, 0.92 }   -- x, y, width, height
+local BOUNDS = { 0.04, 0.04, 0.92, 0.92 }
 
--- A terminal reports its directory as a file:// URL, or as a plain path when it
--- has no URL to report.
 local function decode_path(path)
   if path == nil or path == "" then return nil end
   path = path:gsub("^file://[^/]*", "")
@@ -21,8 +18,7 @@ local function decode_path(path)
 end
 
 local function same_dir(a, b)
-  if a == nil or b == nil then return false end
-  return (a:gsub("/+$", "")) == (b:gsub("/+$", ""))
+  return a ~= nil and b ~= nil and a:gsub("/+$", "") == b:gsub("/+$", "")
 end
 
 local function shorten(path)
@@ -32,7 +28,6 @@ local function shorten(path)
   return path
 end
 
--- Every window's layers and blocks, so one scan can answer about any of them.
 local function blocks(view)
   return coroutine.wrap(function()
     for _, w in ipairs(view and view.windows or {}) do
@@ -45,8 +40,7 @@ local function blocks(view)
   end)
 end
 
--- A key or a pane header hands a block over; the palette and the CLI don't, so
--- fall back to the focused block of the active window.
+-- A key or a pane header names its block; the palette and the CLI don't.
 local function target_block(view, ctx)
   if ctx.block_id ~= nil then return ctx.block_id end
   for _, w in ipairs(view and view.windows or {}) do
@@ -54,8 +48,7 @@ local function target_block(view, ctx)
   end
 end
 
--- A shell only reports its directory when its prompt says so, so ask the
--- process where it is when the report is missing.
+-- Prefer the directory the shell reported, then the foreground process's.
 local function pane_dir(block_id)
   local r = rex.block.call(TERMINAL, "pwd", { block_id = block_id })
   local dir = decode_path(r and r.pwd)
@@ -66,28 +59,24 @@ local function pane_dir(block_id)
   return HOME
 end
 
--- The git root above dir, or nil when dir isn't inside a repository.
-local function repo_root(dir)
-  local r = rex.exec({ "git", "-C", dir, "rev-parse", "--show-toplevel" },
-    { timeout = 5, stderr = false })
-  if r == nil or not r.ok then return nil end
-  return (r.stdout:gsub("%s+$", ""))
+-- A .git entry marks the root: a directory in a clone, a file in a worktree.
+local function repo_root(dir, block_id)
+  if dir == nil or dir:sub(1, 1) ~= "/" then return nil end
+  local at = dir:gsub("/+$", "")
+  if at == "" then at = "/" end
+  for _ = 1, 64 do
+    local r = rex.block.call(TERMINAL, "list_dir",
+      { block_id = block_id, path = at, files = true, prefix = "." })
+    for _, entry in ipairs(r and r.entries or {}) do
+      if entry.name == ".git" then return at end
+    end
+    if at == "/" then return nil end
+    at = at:match("^(.*)/[^/]+$")
+    if at == "" then at = "/" end
+  end
 end
 
--- The repository's name, from the origin remote when the clone has one and from
--- the directory when it doesn't. Short enough to label a minimized pane.
-local function repo_title(dir)
-  local r = rex.exec({ "git", "-C", dir, "remote", "get-url", "origin" },
-    { timeout = 5, stderr = false })
-  local url = (r and r.ok and r.stdout or ""):gsub("%s+$", "")
-  local name = url:match("([%w._%-]+)%.git$") or url:match("([%w._%-]+)$")
-  if name ~= nil and name ~= "" then return name end
-  local path = dir:gsub("/+$", "")
-  return path:match("([^/]+)$") or path
-end
-
--- The floating lazygit for dir, if one is open. The label alone isn't enough:
--- two clones of the same repository share it, so check where the pane runs.
+-- The label alone isn't enough: two clones can share it.
 local function locate(view, label, dir)
   for w, l, b in blocks(view) do
     if b.label == label and l.kind == "floating" and same_dir(pane_dir(b.block_id), dir) then
@@ -107,14 +96,6 @@ local function window_of(view, block_id)
   end
 end
 
-local function lazygit_block(dir, label)
-  return rex.layout.block{
-    flavor = SHELL,
-    label = label,
-    options = { cwd = dir, command = { "lazygit", "-p", dir } },
-  }
-end
-
 rex.action{
   name        = "lazygit",
   title       = "Lazygit",
@@ -127,44 +108,36 @@ rex.action{
     if block_id == nil then error("lazygit: no focused pane", 0) end
 
     local here = pane_dir(block_id)
-    local dir = repo_root(here)
+    local dir = repo_root(here, block_id)
     if dir == nil then
       error("lazygit: " .. shorten(here) .. " is not a git repository", 0)
     end
 
-    local label = repo_title(dir)
+    local label = dir:match("([^/]+)$") or dir
     local found = locate(view, label, dir)
 
-    if found ~= nil then
-      if found.state == "minimized" then
-        -- Bring it back, lazygit still running where it left off.
-        rex.session.set_layer_state{
-          layer_id = found.layer_id, state = "normal", focus = true,
-        }
-        return { restored = true, block_id = found.block_id }
-      end
-
-      if found.window_id ~= view.active_window_id then
-        -- In sight in another window: show that window rather than hide the pane.
-        rex.session.set_layer_state{
-          layer_id = found.layer_id, state = "normal", focus = true,
-        }
-        return { reused = true, block_id = found.block_id }
-      end
-
-      -- In sight here: minimize it. Focus returns to the pane used before it.
-      rex.session.set_layer_state{ layer_id = found.layer_id, state = "minimized" }
-      return { minimized = true, block_id = found.block_id }
+    if found == nil then
+      local l, err = rex.session.new_layer{
+        window_id = window_of(view, block_id),
+        bounds = BOUNDS,
+        focus = true,
+        layout = rex.layout.block{
+          flavor = SHELL,
+          label = label,
+          options = { cwd = dir, command = { "lazygit", "-p", dir } },
+        },
+      }
+      if err ~= nil then error(err, 0) end
+      return { opened = true, layer_id = l.layer_id, block_id = l.block_ids[1] }
     end
 
-    local l, err = rex.session.new_layer{
-      window_id = window_of(view, block_id),
-      bounds = BOUNDS,
-      focus = true,
-      layout = lazygit_block(dir, label),
-    }
-    if err ~= nil then error(err, 0) end
-    return { opened = true, layer_id = l.layer_id, block_id = l.block_ids[1] }
+    if found.state == "minimized" or found.window_id ~= view.active_window_id then
+      rex.session.set_layer_state{ layer_id = found.layer_id, state = "normal", focus = true }
+      return { shown = true, block_id = found.block_id }
+    end
+
+    rex.session.set_layer_state{ layer_id = found.layer_id, state = "minimized" }
+    return { minimized = true, block_id = found.block_id }
   end,
 }
 
