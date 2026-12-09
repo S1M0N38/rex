@@ -17,6 +17,10 @@ Rex reads nothing else in the directory, so `README.md`, `AGENTS.md`, `.pi/` and
 
 Each feature lives in `plugins/<name>/init.lua` and defines its own actions and bindings; `init.lua` only requires it. Rex puts the config directory on `package.path`, so `require("plugins.lazygit")` resolves to `plugins/lazygit/init.lua`. Comment the require out to disable a plugin.
 
+## The editor
+
+[`nvim-minimax`](https://github.com/S1M0N38/nvim-minimax) is my Neovim config: a [MiniMax](https://github.com/nvim-mini/MiniMax) setup tweaked for Rex — system clipboard and `mini.hues` colorscheme ports of the Rex themes.
+
 ## The workspace
 
 Run `pi` from this directory. Pi reads `.pi/` and `.agents/skills/` from where it starts, so a session opened elsewhere gets neither the skill nor the MCP server. Inside Rex is better: `REX_SESSION` and `REX_BLOCK` are set, so Pi acts on the pane it runs in.
